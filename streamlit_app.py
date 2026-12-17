@@ -1,6 +1,5 @@
-import streamlit as st
+"""Streamlit Community Cloud 시작 파일."""
+from pathlib import Path
+from runpy import run_path
 
-st.title("🎈 My new app")
-st.write(
-    "Let's start building! For help and inspiration, head over to [docs.streamlit.io](https://docs.streamlit.io/)."
-)
+run_path(str(Path(__file__).with_name("app.py")), run_name="__main__")

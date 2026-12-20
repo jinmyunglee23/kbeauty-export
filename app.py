@@ -23,7 +23,7 @@ h1,h2,h3,[data-testid="stMetricValue"] {font-weight:500!important;letter-spacing
 </style>""")
 st.html('<div class="tag">K–BEAUTY　 /　 TRADE OUTLOOK　　 2027 Q1</div>')
 if not st.session_state.get("ok"):
-    st.title("다음 분기, 어느 시장을 먼저 볼까요?")
+    st.title("K-뷰티 수출시장 탐색")
     st.write("한국 기초·미용 화장품류의 18개 수출시장에서 예상 수출액과 성장 가능성을 비교합니다.")
     with st.form("entry", clear_on_submit=True):
         pw = st.text_input("접속 비밀번호", type="password")
@@ -33,7 +33,7 @@ if not st.session_state.get("ok"):
                 st.session_state.ok = True
                 st.rerun()
             else:
-                st.error("비밀번호를 다시 확인하세요.")
+                st.error("비밀번호가 일치하지 않습니다.")
     st.stop()
 
 PLUM, TEAL, OCHRE = "#A52F5B", "#207374", "#AF722F"
@@ -63,8 +63,8 @@ with data:
     markets, raw, clean, source = render_data()
 
 with setup:
-    st.subheader("어떤 변수로 다음 분기를 예측할까요?")
-    st.write("수출액은 다음 분기 3개월 합계를 추정합니다. 성장 분류는 전년 동기보다 얼마나 늘었는지를 기준으로 학습합니다.")
+    st.subheader("입력변수 선택과 모형 설정")
+    st.write("수출액 예측의 목표는 다음 분기 수출액 합계입니다. 성장 분류의 목표는 전년 동기 대비 증가율이 설정한 기준을 넘는지 여부입니다.")
     with st.expander("입력변수 정의와 계산 방법"):
         st.dataframe(pd.DataFrame({"변수": m.X_NAMES, "계산 방법": m.DESCRIPTIONS}),
                      hide_index=True, width="stretch")
@@ -80,7 +80,7 @@ with setup:
                            format_func=lambda z: f"{z}% 초과")
         split = b.selectbox("재평가 시작 분기", [4, 2, 6, 8],
                             format_func=lambda z: f.quarter(f.TEST[z]))
-        st.caption("2024년 1분기부터 재평가 직전까지는 판별 기간입니다. 미래 정보를 막기 위해 월 순서를 유지합니다.")
+        st.caption("2024년 1분기부터 재평가 직전까지는 판별 기간입니다. 각 예측 시점까지 확인할 수 있는 실적만 학습에 사용합니다.")
         a, b, c = st.columns(3)
         alpha = a.selectbox("릿지 규제 강도", [30, 1, 10, 100, 300])
         penalty = b.selectbox("로지스틱 C", [1.0, 0.01, 0.1, 10.0])
@@ -92,7 +92,7 @@ with setup:
         st.caption("‘수출시장’을 선택하면 시장 구분에 적용합니다. 정수 코드는 순서로 해석될 수 있어 원핫을 권합니다.")
         train = st.form_submit_button("두 분석 다시 학습", type="primary")
     if train and (not vx or not gx):
-        st.error("각 분석의 변수를 하나 이상 선택한 후 다시 학습하세요. 기존 결과를 유지합니다.")
+        st.error("분석별로 입력변수가 하나 이상 필요합니다. 기존 학습 결과를 유지합니다.")
         train = False
     if train:
         st.session_state["options"] = m.Options(tuple(vx), tuple(gx), alpha, rate, split,
@@ -110,7 +110,7 @@ if train or key != st.session_state.get("key") or "result" not in st.session_sta
         try:
             result = m.run(raw, clean, opt)
         except (ValueError, FloatingPointError, np.linalg.LinAlgError) as err:
-            st.error(f"학습할 자료를 확인하세요. {err}")
+            st.error(f"학습 데이터 오류 · {err}")
             st.stop()
     st.session_state.update(result=result, key=key, amount_choice=result["winner"],
                             growth_choice=result["best"], probability=50)
@@ -147,10 +147,10 @@ if res["notes"]:
     st.warning(" / ".join(res["notes"]))
 
 with sales_tab:
-    st.subheader("다음 분기 수출액은 얼마일까요?")
+    st.subheader("다음 분기 수출액 예측")
     st.write(f"판별 WAPE가 가장 낮은 모형은 ‘{res['winner']}’입니다. 모형을 바꾸면 시장 비교의 예상 금액도 바뀝니다.")
     reg = st.selectbox("시장 비교에 적용할 수출액 모형", list(res["amounts"]), key="amount_choice")
-    st.caption("직접 설정한 변수를 적용하려면 ‘사용자 릿지’를 선택하세요. 재평가는 " + period + "입니다.")
+    st.caption("직접 선택한 입력변수는 ‘사용자 릿지’에 적용됩니다. 재평가 기간은 " + period + "입니다.")
     perf = res["reg"].rename_axis("모형").reset_index()
     a, b, c = st.columns(3)
     rr = res["reg"].loc[reg]
@@ -196,7 +196,7 @@ with sales_tab:
         download(m.history(res, markets).round(2), "전체 분기 예측액 저장", "amount_history")
 
 with growth_tab:
-    st.subheader("전년 같은 분기보다 성장할까요?")
+    st.subheader("전년 동기 대비 성장 여부 분류")
     st.write(f"성장의 정의는 {criterion}입니다. 세 분류기는 과거 성장 여부를 직접 학습합니다.")
     a, b = st.columns(2)
     clf = a.selectbox("시장 비교에 적용할 분류 모형", m.CLASSES, key="growth_choice")
@@ -215,10 +215,10 @@ with growth_tab:
     st.dataframe(matrix, hide_index=True, width="stretch")
     for col, name in zip(st.columns(5), ["정확도", "정밀도", "재현율", "F1", "특이도"]):
         col.metric(name, percent(row[name]))
-    st.write(f"실제 성장 {tp+fn}건 중 {fn}건을 놓쳤습니다. 비성장 {tn+fp}건 중 {fp}건을 성장으로 잘못 골랐습니다.")
+    st.write(f"실제 성장 {tp+fn}건 중 {fn}건을 비성장으로, 실제 비성장 {tn+fp}건 중 {fp}건을 성장으로 분류했습니다.")
     st.caption(f"모든 사례를 성장으로 예측한 정확도는 {truth.mean()*100:.2f}%입니다. "
-               "기준 이하인 비성장을 찾아낸 비율은 특이도입니다. 2027년 전망은 평가에서 제외했습니다.")
-    with st.expander("어떤 시장에서 틀렸나요?"):
+               "특이도는 실제 비성장 중 비성장으로 맞힌 비율입니다. 2027년 전망은 평가에서 제외했습니다.")
+    with st.expander("시장별 오분류 내역"):
         detail = m.cases(res, markets, clf, cutoff)
         errors = st.checkbox("오분류만 보기", True)
         subset = detail[detail["판정"].isin(["FP", "FN"])] if errors else detail
@@ -230,7 +230,7 @@ with growth_tab:
     st.divider()
     st.subheader("세 분류기의 성능 비교")
     st.write(f"판별 기간은 2024년 1분기~{endval}입니다. 판별 AUC를 기준으로 ‘{res['best']}’를 기본 표시합니다.")
-    st.caption("모형별 혼동행렬을 함께 비교하세요. 판별 AUC를 제외한 열은 재평가 결과입니다.")
+    st.caption("판별 AUC를 제외한 나머지 지표와 혼동행렬은 재평가 결과입니다.")
     comp = metrics.rename_axis("모형").reset_index()
     st.dataframe(comp.round(4), width="stretch", hide_index=True)
     st.caption("정확도부터 특이도까지는 % 단위입니다. TN·FP·FN·TP는 건수입니다.")
@@ -244,8 +244,8 @@ with growth_tab:
     if roc.empty:
         st.info("실제 결과가 한 종류뿐이라 재평가 ROC와 AUC를 계산할 수 없습니다.")
     else:
-        st.caption("가로축은 비성장을 성장으로 잘못 고른 비율, 세로축은 실제 성장을 찾아낸 비율입니다. "
-                   "AUC는 모든 판정선을 종합한 구분력으로 1에 가까울수록 높습니다.")
+        st.caption("가로축은 위양성률, 세로축은 재현율입니다. "
+                   "ROC 곡선 아래 면적(AUC)이 1에 가까울수록 성장과 비성장을 잘 구분합니다.")
         a, b = st.columns([2, 1])
         base = alt.Chart(pd.DataFrame({"x":[0,1], "y":[0,1]})).mark_line(
             strokeDash=[5,4], color="#8e8a8a").encode(x=alt.X("x:Q", title="위양성률", axis=alt.Axis(tickCount=6)),
@@ -263,7 +263,7 @@ with growth_tab:
             download(roc, "ROC 좌표 저장", "growth_roc")
     download(comp.assign(성장기준=opt.growth, 판정선=cutoff*100).round(6),
              "세 모형 성능과 혼동행렬 저장", "growth_models")
-    st.subheader("의사결정나무는 무엇을 보고 판단했을까요?")
+    st.subheader("의사결정나무 변수 중요도")
     imp = res["importance"].rename("중요도").rename_axis("변수").reset_index()
     if imp["중요도"].sum() > 0:
         bars = alt.Chart(imp).mark_bar(color=TEAL, cornerRadiusEnd=4).encode(
@@ -298,7 +298,7 @@ with home:
         keep &= results["분류 판정"] == "기준 초과"
     shown = results[keep].sort_values(order, ascending=False).reset_index(drop=True)
     if shown.empty:
-        st.info("조건에 맞는 시장이 없습니다. 전체 시장을 선택하거나 최소 예측액과 허용 오차 조건을 조정하세요.")
+        st.info("선택한 범위에서 최소 예측액과 허용 오차 조건을 충족하는 시장이 없습니다.")
     else:
         top = shown.iloc[0]
         a, b, c, d = st.columns(4)
@@ -323,10 +323,10 @@ with home:
                 case = diff.iloc[0]
                 st.text(f'{case["시장"]}    예상 증가율 {case["증가율"]:+.1f}%\n'
                         f'성장 점수 {case["성장 점수"]:.1f}%    ·    판정선 {cutoff:.0%}')
-                st.caption("두 분석의 판단이 엇갈립니다. 재고를 늘리기 전에 현지 주문과 재주문 의사를 확인하세요.")
+                st.caption("수출액 전망과 성장 판정이 엇갈립니다. 재고를 늘리기 전 현지 주문량과 재주문 계획을 확인할 필요가 있습니다.")
             else:
                 st.caption("현재 조건에서 비교 가능한 두 분석의 판단이 같습니다. "
-                           "증가율이 높을 때는 전년 수출 규모와 실제 증가액도 살펴보세요.")
+                           "증가율은 전년 수출 규모와 예상 증가액을 함께 고려해 해석합니다.")
             st.caption("‘수출액 예측’과 ‘성장 분류’에서 모형을 바꿔 비교할 수 있습니다.")
         st.dataframe(shown, hide_index=True, width="stretch",
                      column_config={**{col: st.column_config.NumberColumn(col, format="%.1f")

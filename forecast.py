@@ -25,8 +25,8 @@ BASE, SAME, TREND, SEASON, OTHERS, FX = (
     "최근 3개월", "작년 같은 분기", "수출 흐름", "계절성 추가", "타 시장 흐름 추가", "환율 추가")
 SMOOTH = "시장별 계절추세"
 MODELS = [BASE, SAME, TREND, SEASON, OTHERS, FX, SMOOTH]
-# 4. 앞선 월을 학습에, 2024년을 판별에, 이후 7분기를 재평가에 쓴다.
-TEST = list(range(46, 77, 3))  # 2023년 11월 실적부터 시작해 2024년 1분기 이후를 검증한다.
+# 4. Training Set은 매 분기 확장한다. 기본 설정은 Validation Set 4분기, Test Set 7분기다.
+EVAL_ORIGINS = list(range(46, 77, 3))  # 두 평가 구간의 예측 기준월. 2027년 전망은 별도다.
 NOW = len(months) - 1
 
 

@@ -78,9 +78,9 @@ with setup:
         a, b = st.columns(2)
         rate = a.selectbox("성장 기준 · 전년 동기 대비", [0, 5, 10, 20, 30],
                            format_func=lambda z: f"{z}% 초과")
-        split = b.selectbox("재평가 시작 분기", [4, 2, 6, 8],
-                            format_func=lambda z: f.quarter(f.TEST[z]))
-        st.caption("2024년 1분기부터 재평가 직전까지는 판별 기간입니다. 각 예측 시점까지 확인할 수 있는 실적만 학습에 사용합니다.")
+        split = b.selectbox("Test Set 시작 분기", [4, 2, 6, 8],
+                            format_func=lambda z: f.quarter(f.EVAL_ORIGINS[z]))
+        st.caption("2024년 1분기부터 Test Set 시작 직전까지가 Validation Set입니다. 각 분기 예측 당시 확정된 실적만 학습에 씁니다.")
         a, b, c = st.columns(3)
         alpha = a.selectbox("릿지 규제 강도", [30, 1, 10, 100, 300])
         penalty = b.selectbox("로지스틱 C", [1.0, 0.01, 0.1, 10.0])
@@ -104,7 +104,7 @@ with setup:
         st.rerun()
 
 opt = st.session_state.get("options", m.Options())
-key = hashlib.sha256(raw.tobytes()+clean.tobytes()+repr((markets, opt)).encode()).hexdigest()
+key = hashlib.sha256(raw.tobytes()+clean.tobytes()+repr(("split-v2", markets, opt)).encode()).hexdigest()
 if train or key != st.session_state.get("key") or "result" not in st.session_state:
     with st.spinner("분기별로 학습과 예측을 반복해 두 분석을 검증합니다."):
         try:
@@ -117,9 +117,9 @@ if train or key != st.session_state.get("key") or "result" not in st.session_sta
 
 res = st.session_state.result
 window = res["test"]
-first = f.quarter(f.TEST[opt.split])
-last = f.quarter(f.TEST[-1])
-endval = f.quarter(f.TEST[opt.split-1])
+first = f.quarter(f.EVAL_ORIGINS[opt.split])
+last = f.quarter(f.EVAL_ORIGINS[-1])
+endval = f.quarter(f.EVAL_ORIGINS[opt.split-1])
 ntest = int(res["valid"][window].sum())
 nval = int(res["valid"][:opt.split].sum())
 period = f"{first}~{last}"
@@ -127,16 +127,18 @@ criterion = f"전년 동기 대비 {opt.growth}% 초과"
 with setup:
     if train:
         st.success("학습 완료. 수출액 예측에서 사용자 릿지를 선택해 시장 비교에 적용할 수 있습니다.")
-    st.write(f"판별 기간에 선정한 모형은 수출액 ‘{res['winner']}’, 성장 ‘{res['best']}’입니다.")
+    st.write(f"Validation Set에서 선정한 모형은 수출액 ‘{res['winner']}’, 성장 ‘{res['best']}’입니다.")
     st.caption(f"적용한 변수 수　 수출액 {len(opt.value_x)}개 · 분류 {len(opt.growth_x)}개　 /　 {criterion}")
     st.write("분기별 데이터 나누기")
+    st.caption("Training Set (학습 데이터)으로 모형을 학습하고, Validation Set (검증 데이터)으로 모형을 고릅니다. "
+               "선택한 모형의 성능은 Test Set (테스트 데이터)에서 평가합니다.")
     sizes = res["sizes"].copy()
-    sizes.insert(0, "구간", ["판별"]*opt.split + ["재평가"]*(len(f.TEST)-opt.split) + ["전망"])
+    sizes.insert(0, "구간", ["Validation Set"]*opt.split + ["Test Set"]*(len(f.EVAL_ORIGINS)-opt.split) + ["전망"])
     st.dataframe(sizes, width="stretch", hide_index=True)
-    st.caption("학습 건수는 과거 월별 기준시점과 시장의 조합입니다. 3개월 목표 구간은 서로 겹칠 수 있습니다. "
-               "판별과 재평가는 겹치지 않는 분기 단위로 집계합니다.")
+    st.caption("학습 건수는 매 분기 Training Set에 포함된 월별 기준시점과 시장의 조합 수입니다. 학습용 3개월 실적은 일부 겹칠 수 있습니다. "
+               "Validation Set과 Test Set의 예측 대상 분기는 서로 겹치지 않습니다. 2027년 전망은 평가에서 제외합니다.")
     with st.expander("현재 적용한 설정과 저장"):
-        conf = pd.DataFrame({"항목": ["수출액 X", "성장 X", "릿지 규제", "성장 기준 (%)", "판별 분기 수",
+        conf = pd.DataFrame({"항목": ["수출액 X", "성장 X", "릿지 규제", "성장 기준 (%)", "Validation Set 분기 수",
                                     "로지스틱 C", "나무 깊이", "은닉 뉴런", "시드", "시장 인코딩"],
                              "값": [", ".join(v) if isinstance(v, tuple) else str(v)
                                    for v in asdict(opt).values()]})
@@ -148,23 +150,23 @@ if res["notes"]:
 
 with sales_tab:
     st.subheader("다음 분기 수출액 예측")
-    st.write(f"판별 WAPE가 가장 낮은 모형은 ‘{res['winner']}’입니다. 모형을 바꾸면 시장 비교의 예상 금액도 바뀝니다.")
+    st.write(f"Validation WAPE가 가장 낮은 모형은 ‘{res['winner']}’입니다. 모형을 바꾸면 시장 비교의 예상 금액도 바뀝니다.")
     reg = st.selectbox("시장 비교에 적용할 수출액 모형", list(res["amounts"]), key="amount_choice")
-    st.caption("직접 선택한 입력변수는 ‘사용자 릿지’에 적용됩니다. 재평가 기간은 " + period + "입니다.")
+    st.caption("직접 선택한 입력변수는 ‘사용자 릿지’에 적용됩니다. Test Set 기간은 " + period + "입니다.")
     perf = res["reg"].rename_axis("모형").reset_index()
     a, b, c = st.columns(3)
     rr = res["reg"].loc[reg]
-    a.metric("판별 WAPE", percent(rr["판별 WAPE"]))
-    b.metric("재평가 WAPE", percent(rr["재평가 WAPE"]))
-    c.metric("평균 절대오차", f'{rr["MAE"]:.2f}백만 달러')
+    a.metric("Validation WAPE", percent(rr["Validation WAPE"]))
+    b.metric("Test WAPE", percent(rr["Test WAPE"]))
+    c.metric("Test MAE (평균 절대오차)", f'{rr["MAE"]:.2f}백만 달러')
     st.dataframe(perf.round(2), hide_index=True, width="stretch")
-    st.caption("WAPE(%)는 절대오차 합계를 실제액 합계로 나눈 비율입니다. MAE와 RMSE는 백만 달러 단위이며 "
+    st.caption("WAPE(%)는 절대오차 합계를 실제액 합계로 나눈 비율입니다. MAE와 RMSE는 Test Set 기준이며 단위는 백만 달러입니다. "
                "RMSE는 큰 오차에 더 민감합니다. 모두 작을수록 좋습니다.")
     bars = alt.Chart(perf).mark_bar(cornerRadiusEnd=4).encode(
-        x=alt.X("재평가 WAPE:Q", title="재평가 WAPE (%)"),
+        x=alt.X("Test WAPE:Q", title="Test WAPE (%)"),
         y=alt.Y("모형:N", sort="x", title=None),
         color=alt.condition(alt.datum["모형"] == reg, alt.value(PLUM), alt.value("#B6C9CB")),
-        tooltip=["모형", alt.Tooltip("재평가 WAPE:Q", format=".2f")])
+        tooltip=["모형", alt.Tooltip("Test WAPE:Q", format=".2f")])
     chart(bars, 225)
     with st.expander("예측 방식과 변수의 차이"):
         st.write("최근 3개월과 작년 같은 분기는 단순 비교 기준입니다. 수출 흐름 릿지는 규모와 변화율 등 "
@@ -177,7 +179,7 @@ with sales_tab:
     st.divider()
     market = st.selectbox("시장별 실제액과 예측액", markets)
     j = markets.index(market)
-    detail = pd.DataFrame({"분기": [f.quarter(t) for t in f.TEST[window]],
+    detail = pd.DataFrame({"분기": [f.quarter(t) for t in f.EVAL_ORIGINS[window]],
                            "실제": res["actual"][window, j]/1e6,
                            "예측": res["amounts"][reg][window, j]/1e6})
     lines = alt.Chart(detail.melt("분기", var_name="구분", value_name="수출액")).mark_line(
@@ -205,7 +207,7 @@ with growth_tab:
                "성장의 정의는 ‘변수와 학습’에서 바꿀 수 있습니다.")
     metrics, roc, truth, scores = m.evaluate_growth(res, cutoff)
     row = metrics.loc[clf]
-    st.write(f"혼동행렬　 /　{clf}　·　{period}　·　{ntest}건")
+    st.write(f"혼동행렬　 /　{clf}　·　Test Set　·　{period}　·　{ntest}건")
     cm = row[["TN", "FP", "FN", "TP"]].to_numpy(dtype=int).reshape(2, 2)
     (tn, fp), (fn, tp) = cm
     matrix = pd.DataFrame({"실제 / 예측": ["실제 비성장", "실제 성장", "전체"],
@@ -229,8 +231,8 @@ with growth_tab:
                  "전체 판정 저장", "growth_cases")
     st.divider()
     st.subheader("세 분류기의 성능 비교")
-    st.write(f"판별 기간은 2024년 1분기~{endval}입니다. 판별 AUC를 기준으로 ‘{res['best']}’를 기본 표시합니다.")
-    st.caption("판별 AUC를 제외한 나머지 지표와 혼동행렬은 재평가 결과입니다.")
+    st.write(f"Validation Set은 2024년 1분기~{endval}입니다. Validation AUC를 기준으로 ‘{res['best']}’를 선택했습니다.")
+    st.caption("Validation AUC를 제외한 성능 지표와 혼동행렬은 Test Set에서 계산했습니다.")
     comp = metrics.rename_axis("모형").reset_index()
     st.dataframe(comp.round(4), width="stretch", hide_index=True)
     st.caption("정확도부터 특이도까지는 % 단위입니다. TN·FP·FN·TP는 건수입니다.")
@@ -242,7 +244,7 @@ with growth_tab:
     chart(fig, 100)
     st.subheader("ROC 곡선과 AUC")
     if roc.empty:
-        st.info("실제 결과가 한 종류뿐이라 재평가 ROC와 AUC를 계산할 수 없습니다.")
+        st.info("실제 결과가 한 종류뿐이라 Test Set의 ROC와 AUC를 계산할 수 없습니다.")
     else:
         st.caption("가로축은 위양성률, 세로축은 재현율입니다. "
                    "ROC 곡선 아래 면적(AUC)이 1에 가까울수록 성장과 비성장을 잘 구분합니다.")
@@ -259,7 +261,7 @@ with growth_tab:
             chart(base+curves, 275)
         with b:
             for name in m.CLASSES:
-                st.metric(name+" · AUC", f'{metrics.at[name, "AUC"]:.4f}')
+                st.metric(name+" · Test AUC", f'{metrics.at[name, "Test AUC"]:.4f}')
             download(roc, "ROC 좌표 저장", "growth_roc")
     download(comp.assign(성장기준=opt.growth, 판정선=cutoff*100).round(6),
              "세 모형 성능과 혼동행렬 저장", "growth_models")
@@ -333,7 +335,7 @@ with home:
                                        for col in ["예측액", "전년 동기", "증가액"]},
                                     **{col: st.column_config.NumberColumn(col, format="%.1f%%")
                                        for col in ["증가율", "성장 점수", "과거 오차율"]}})
-        st.caption(f"금액은 백만 달러, 과거 오차율은 {period}의 시장별 WAPE입니다. "
+        st.caption(f"금액은 백만 달러, 과거 오차율은 Test Set({period})의 시장별 WAPE입니다. "
                    "전년 실적이 누락되면 증가율과 두 분석의 일치 여부를 계산하지 않습니다.")
         named = shown.rename(columns={n:n+" (백만 USD)" for n in ["예측액", "전년 동기", "증가액"]})
         download(named.assign(수출액모형=reg, 분류모형=clf, 성장기준=opt.growth, 판정선=cutoff*100).round(5),
@@ -344,13 +346,14 @@ with guide:
     lines = [
         ("목표 설정", "해외영업팀이 검토할 시장을 고릅니다. 분기 수출액과 성장 여부를 서로 다른 목표로 둡니다."),
         ("데이터 전처리", "월·단위를 맞추고 결측과 이상치를 점검합니다. 과거 정보로만 입력을 보정하고 평가에는 실측을 씁니다."),
-        ("데이터 탐색 및 시각화", "데이터 준비에서 첫 학습 구간의 추세와 분포, 상관 히트맵을 확인합니다."),
-        ("데이터 나누기", f"최초 학습은 2020년 1월~2023년 11월, 판별은 2024년 1분기~{endval}, 재평가는 {period}입니다. "
-                         f"분류에 쓸 수 있는 판별 {nval}건과 재평가 {ntest}건을 구분합니다."),
+        ("데이터 탐색 및 시각화", "데이터 준비에서 첫 Training Set의 추세와 분포, 상관 히트맵을 확인합니다."),
+        ("데이터 나누기", f"첫 Training Set (학습 데이터)은 2020년 1월~2023년 11월 자료로 만듭니다. "
+                         f"성장 분류에 쓰는 Validation Set (검증 데이터)은 2024년 1분기~{endval} {nval}건, "
+                         f"Test Set (테스트 데이터)은 {period} {ntest}건입니다."),
         ("변수 선정", "수출액 릿지와 성장 분류에 쓸 변수를 각각 고릅니다. 예측 대상 분기의 정보는 입력에서 제외합니다."),
         ("데이터 마이닝 모델 개발", "분기마다 학습 기간을 늘립니다. 수출액은 8개 방법, 성장 여부는 3개 분류기로 예측합니다."),
-        ("결과 평가 및 모델 선정", "수출액은 판별 WAPE 최소, 분류는 판별 AUC 최대를 기준으로 고릅니다. "
-                               "재평가에서는 금액 오차와 혼동행렬을 따로 살펴봅니다."),
+        ("결과 평가 및 모델 선정", "수출액은 Validation WAPE가 가장 낮은 모형, 성장 분류는 Validation AUC가 가장 높은 모형을 고릅니다. "
+                               "Test Set에서 수출액 예측 오차와 성장 분류 혼동행렬을 확인합니다."),
         ("결과 해석 및 보고서 작성", "두 분석의 판단이 엇갈리는 시장과 과거 오차를 확인하고 우선 검토할 시장을 저장합니다.")]
     for number, (title, body) in enumerate(lines, 1):
         st.write(f"{number}. {title}")

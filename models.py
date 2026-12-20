@@ -60,7 +60,7 @@ def assess(y, score, threshold):
         return 100*n/total if total else np.nan
 
     return {"정확도": rate(a+d, len(y)), "정밀도": rate(d, d+b), "재현율": rate(d, d+c),
-            "F1": rate(2*d, 2*d+b+c), "특이도": rate(a, a+b), "AUC": auc(y, score),
+            "F1": rate(2*d, 2*d+b+c), "특이도": rate(a, a+b), "Test AUC": auc(y, score),
             "TN": a, "FP": b, "FN": c, "TP": d}
 
 
@@ -101,7 +101,7 @@ def run(raw, x, opt=Options()):
     """한 달의 공표 여유를 두고 각 예측 시점의 수출액과 성장 점수를 구한다."""
     if not opt.value_x or not opt.growth_x:
         raise ValueError("수출액과 성장 모형 각각에서 변수를 하나 이상 선택하세요.")
-    origins = f.TEST + [f.NOW]
+    origins = f.EVAL_ORIGINS + [f.NOW]
     blocks = {t: inputs(t, x, opt.encoding) for t in range(14, f.NOW+1)}
     groups = [key for key in opt.growth_x for _ in range(blocks[14][key].shape[1])]
     # 학습 목표는 실측값만 사용한다. 보완하거나 상하한을 적용한 값은 X에만 사용한다.
@@ -113,6 +113,7 @@ def run(raw, x, opt=Options()):
     sizes, notes = [], []
     with threadpool_limits(limits=1, user_api="blas"):
         for t in origins:
+            # Training Set에는 목표 분기 실적이 예측 기준월까지 확정된 사례만 넣는다.
             past = range(14, t-3)
             actual = np.concatenate([f.actual(i, raw) for i in past])
             ref = np.concatenate([f.recent(i-8, raw) for i in past])
@@ -134,32 +135,33 @@ def run(raw, x, opt=Options()):
                 probs[name].append(score)
             notes.extend(f.quarter(t) + " · " + msg for msg in warn)
     imp = pd.Series(importance, index=groups).groupby(level=0).sum().sort_values(ascending=False)
-    obs = np.vstack([f.actual(t, raw) for t in f.TEST])
+    obs = np.vstack([f.actual(t, raw) for t in f.EVAL_ORIGINS])
     prev = np.vstack([f.recent(t-8, raw) for t in origins])
     amounts = {m: np.vstack(v) for m, v in by_model.items()}
     scores = {m: np.vstack(v) for m, v in probs.items()}
+    # Validation Set에서 두 모형을 고른 뒤 Test Set에서 성능을 측정한다.
     val = slice(0, opt.split)
     test = slice(opt.split, len(obs))
     reg, geo = {}, {}
     for m, v in amounts.items():
         diff = (v[test]-obs[test])/1e6
-        reg[m] = {"판별 WAPE": f.wape(obs[val], v[val]),
-                  "재평가 WAPE": f.wape(obs[test], v[test]),
+        reg[m] = {"Validation WAPE": f.wape(obs[val], v[val]),
+                  "Test WAPE": f.wape(obs[test], v[test]),
                   "MAE": np.nanmean(abs(diff)) if np.isfinite(diff).any() else np.nan,
                   "RMSE": np.sqrt(np.nanmean(diff**2)) if np.isfinite(diff).any() else np.nan}
         geo[m] = f.wape(obs[test], v[test], axis=0)
     valid = np.isfinite(obs) & np.isfinite(prev[:-1])
     truth = obs > prev[:-1]*(1+opt.growth/100)
     if not valid[val].any() or not valid[test].any():
-        raise ValueError("판별·재평가 기간에 전년과 올해의 분기 실적이 모두 있는 시장이 필요합니다.")
-    check_auc = {m: auc(truth[val][valid[val]], s[val][valid[val]]) for m, s in scores.items()}
-    winner = min(reg, key=lambda k: reg[k]["판별 WAPE"])
-    best = max(check_auc, key=check_auc.get)
-    if not np.isfinite(check_auc[best]):
+        raise ValueError("Validation Set과 Test Set 각각에 전년 동기와 해당 분기의 실적이 모두 있는 시장이 필요합니다.")
+    validation_auc = {m: auc(truth[val][valid[val]], s[val][valid[val]]) for m, s in scores.items()}
+    winner = min(reg, key=lambda k: reg[k]["Validation WAPE"])
+    best = max(validation_auc, key=validation_auc.get)
+    if not np.isfinite(validation_auc[best]):
         best = LOG
-        notes.append("판별 구간에 한 종류만 있어 AUC로 선정할 수 없습니다. 로지스틱 회귀를 기본값으로 표시합니다.")
+        notes.append("Validation Set에 한 종류만 있어 AUC로 선정할 수 없습니다. 로지스틱 회귀를 기본값으로 표시합니다.")
     return dict(amounts=amounts, scores=scores, previous=prev, actual=obs, truth=truth, valid=valid,
-                reg=pd.DataFrame(reg).T, geo=geo, opts=opt, test=test, check_auc=check_auc,
+                reg=pd.DataFrame(reg).T, geo=geo, opts=opt, test=test, validation_auc=validation_auc,
                 winner=winner, best=best, notes=notes, importance=100*imp,
                 sizes=pd.DataFrame(sizes, columns=["예측 대상", "최종 관측월", "수출액 학습 건수", "분류 학습 건수"]))
 
@@ -170,7 +172,7 @@ def evaluate_growth(res, threshold=0.5):
     truth = res["truth"][ix][mask]
     scores = {name: pred[ix][mask] for name, pred in res["scores"].items()}
     metrics = pd.DataFrame({m: assess(truth, s, threshold) for m, s in scores.items()}).T
-    metrics.insert(0, "판별 AUC", pd.Series(res["check_auc"]))
+    metrics.insert(0, "Validation AUC", pd.Series(res["validation_auc"]))
     metrics[["TN", "FP", "FN", "TP"]] = metrics[["TN", "FP", "FN", "TP"]].astype(int)
     return metrics, roc_table(truth, scores), truth, scores
 
@@ -195,7 +197,7 @@ def cases(res, names, classifier, threshold):
     code = np.array(["TN", "FP", "FN", "TP"])[2*target.astype(int)+(score >= threshold)]
     t, j = np.nonzero(mask)
     growth = 100*(res["actual"][ix][mask]/res["previous"][ix][mask]-1)
-    return pd.DataFrame({"분기": [f.quarter(f.TEST[i+ix.start]) for i in t],
+    return pd.DataFrame({"분기": [f.quarter(f.EVAL_ORIGINS[i+ix.start]) for i in t],
                          "시장": np.asarray(names)[j], "실제 증감률 (%)": growth,
                          "성장 점수 (%)": 100*score, "실제 기준 초과": target.astype(int),
                          "예측 기준 초과": (score >= threshold).astype(int), "판정": code})
@@ -203,11 +205,12 @@ def cases(res, names, classifier, threshold):
 
 def history(res, names):
     rows = []
-    for k, t in enumerate(f.TEST):
+    for k, t in enumerate(f.EVAL_ORIGINS):
+        group = "Validation Set" if k < res["opts"].split else "Test Set"
         for j, name in enumerate(names):
             vals = [a[k, j] for a in res["amounts"].values()]
-            rows.append([f.quarter(t), f.months[t], name, res["actual"][k, j], *vals])
-    return pd.DataFrame(rows, columns=["예측 분기", "최종 관측월", "시장", "실제 수출액(USD)", *res["amounts"]])
+            rows.append([group, f.quarter(t), f.months[t], name, res["actual"][k, j], *vals])
+    return pd.DataFrame(rows, columns=["구간", "예측 분기", "최종 관측월", "시장", "실제 수출액(USD)", *res["amounts"]])
 
 
 def export_default(folder):

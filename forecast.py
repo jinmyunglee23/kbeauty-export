@@ -89,7 +89,7 @@ def predict_seasonal(sales, t):
     return estimate * index[np.arange(t+2, t+5) % 12].sum(0)
 
 
-def predict(t, model, sales=sales, penalty=30):
+def predict(t, model, sales=sales, penalty=30, raw=None):
     if model == SMOOTH:
         return predict_seasonal(sales, t)
     if model == BASE:
@@ -103,83 +103,25 @@ def predict(t, model, sales=sales, penalty=30):
     # 과거에서 예측 대상 3개월이 모두 확정된 표본만 학습에 넣는다.
     train = range(14, t-3)
     x = np.vstack([features(i, groups, sales) for i in train])
-    y = np.concatenate([np.log(actual(i, sales)/recent(i, sales)) for i in train])
+    source = sales if raw is None else raw
+    y = np.concatenate([np.log(actual(i, source)/recent(i, sales)) for i in train])
+    keep = np.isfinite(y)
+    return recent(t, sales) * ridge(x[keep], y[keep], features(t, groups, sales), penalty)
+
+
+def ridge(x, y, target, penalty):
     center, scale = x.mean(axis=0), x.std(axis=0)
     scale[scale < 1e-9] = 1
     x = (x - center) / scale
     # 릿지 회귀. 기본 벌점은 30이며 훈련 구간 안에서만 표준화한다.
     b = np.linalg.solve(x.T @ x + penalty*np.eye(x.shape[1]), x.T @ (y-y.mean()))
-    log_change = y.mean() + ((features(t, groups, sales)-center)/scale) @ b
-    return recent(t, sales) * np.exp(log_change)
-
-
-# 7. 분기마다 그때의 마지막 확정월에 맞춰 모형을 다시 학습한다.
-def evaluate(sales=sales):
-    observed = np.vstack([actual(t, sales) for t in TEST])
-    predictions = {m: np.vstack([predict(t, m, sales) for t in TEST]) for m in MODELS}
-    return observed, predictions
+    log_change = y.mean() + ((target-center)/scale) @ b
+    return np.exp(np.clip(log_change, -25, 25))
 
 
 def wape(y, pred, axis=None):
-    return 100 * np.abs(pred-y).sum(axis=axis) / y.sum(axis=axis)
-
-
-def choose(y, preds):
-    # 2024년 네 분기로 모형 선택. 2025년 이후 일곱 분기는 과거 성능 재평가에 사용한다.
-    return min(MODELS, key=lambda m: wape(y[:4], preds[m][:4]))
-
-
-def confusion(y, pred, last, cutoff=0):
-    """행은 실제, 열은 예측. 전년 같은 분기 대비 기준 초과를 양성으로 정의한다."""
-    limit = last * (1 + cutoff / 100)
-    truth, decision = y > limit, pred > limit
-    tn, fp, fn, tp = np.bincount((2*truth + decision).ravel(), minlength=4)
-
-    def pct(value, total):
-        return 100 * value / total if total else np.nan
-
-    metrics = {"정확도": pct(tp+tn, truth.size), "정밀도": pct(tp, tp+fp),
-               "재현율": pct(tp, tp+fn), "F1": pct(2*tp, 2*tp+fp+fn),
-               "특이도": pct(tn, tn+fp)}
-    return np.array([[tn, fp], [fn, tp]]), metrics, truth, decision
-
-
-if __name__ == "__main__":
-    y, pred = evaluate()
-    selected = choose(y, pred)
-    print("선택", selected, "과거 검증", [quarter(t) for t in TEST])
-    for model in MODELS:
-        print(model, "2024 / 2025~ / 전체", *(round(float(wape(y[k], pred[model][k])), 2)
-              for k in (slice(0,4), slice(4,None), slice(None))))
-    estimates = predict(NOW, selected)
-    old = predict(NOW, SAME)
-    errors = wape(y[4:], pred[selected][4:], axis=0)
-    cm, indicators, truth, decision = confusion(y[4:], pred[selected][4:], pred[SAME][4:])
-    print("실제 행 × 예측 열", cm, indicators)
-    with (ROOT / "증가여부_혼동행렬.csv").open("w", encoding="utf-8-sig", newline="") as file:
-        w = csv.writer(file)
-        w.writerow(["실제 / 예측", "비증가", "증가"])
-        w.writerow(["비증가", *cm[0]])
-        w.writerow(["증가", *cm[1]])
-    with (ROOT / "시장별_분류결과.csv").open("w", encoding="utf-8-sig", newline="") as file:
-        w = csv.writer(file)
-        w.writerow(["분기", "시장", "전년 동기(USD)", "실제(USD)", "예측(USD)", "실제 증가", "예측 증가", "판정"])
-        for k, t in enumerate(TEST[4:]):
-            for j, name in enumerate(markets):
-                a, b = int(truth[k,j]), int(decision[k,j])
-                w.writerow([quarter(t), name, round(pred[SAME][k+4,j]), round(y[k+4,j]),
-                            round(pred[selected][k+4,j]), a, b, ("TN","FP","FN","TP")[2*a+b]])
-    with (ROOT / "2027년_1분기_수출전망.csv").open("w", encoding="utf-8-sig", newline="") as file:
-        w = csv.writer(file)
-        w.writerow(["수출 대상 시장","2026년 1분기(USD)","2027년 1분기 예측(USD)","전년 동기 대비 예측(%)","평가 WAPE(%)","선택 모형"])
-        for i in np.argsort(-estimates):
-            row = [markets[i], round(old[i]), round(estimates[i]), round(float(100*(estimates[i]/old[i]-1)),1),
-                   round(float(errors[i]),1), selected]
-            print(row)
-            w.writerow(row)
-    with (ROOT / "분기별_검증.csv").open("w", encoding="utf-8-sig", newline="") as file:
-        w = csv.writer(file)
-        w.writerow(["예측 분기", "최종 관측월", "시장", "실제 수출액(USD)", *MODELS])
-        for k, t in enumerate(TEST):
-            for i, market in enumerate(markets):
-                w.writerow([quarter(t), months[t], market, round(y[k,i]), *[round(pred[m][k,i]) for m in MODELS]])
+    # 7. 원래 누락된 목표 실적은 평가에서 제외한다.
+    num = 100 * np.nansum(abs(pred-y), axis=axis)
+    denom = np.nansum(y, axis=axis)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return num / denom

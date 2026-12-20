@@ -265,7 +265,7 @@ def explore(original, prepared):
     a,b,c = st.columns([1,1.45,1])
     kind = a.selectbox("그래프", ["시계열","히스토그램","막대","산점도","상자그림","상관 히트맵"],
                        key="du_kind")
-    period = b.selectbox("탐색 기간", ["첫 학습 구간 · 2023-11까지","전체 기간 · 2026-11까지"],
+    period = b.selectbox("탐색 기간", ["첫 Training Set · 2023-11까지","전체 기간 · 2026-11까지"],
                          key="du_period")
     stage = c.selectbox("표시할 자료", ["원자료","전처리 결과"], key="du_stage")
     frame = original if stage == "원자료" else prepared
@@ -347,7 +347,7 @@ def render_data():
     upload = a.file_uploader("내 자료로 분석하기 (선택)", type=["csv","xlsx","xls"],
                              max_upload_size=2, key="du_upload")
     b.caption("파일이 없으면 공개 예시를 사용합니다. 첫 열은 month, 이후 열은 시장별 월 수출액(미 달러)입니다. "
-              "2020-01~2026-11, 시장 2~50개, 엑셀은 첫 시트만 읽습니다.")
+              "2020년 1월부터 2026년 11월까지 2~50개 시장을 입력합니다. 엑셀은 첫 시트만 읽습니다.")
     b.download_button("예시 CSV 받기", (f.ROOT/"exports.csv").read_bytes(),
                       "exports.csv", "text/csv", key="du_example", on_click="ignore")
     try:
